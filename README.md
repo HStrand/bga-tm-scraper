@@ -159,12 +159,25 @@ The GUI provides a complete scraping solution with visual feedback and easy conf
 - Extracts full game state information
 - Provides rich data for analysis
 
+### 📅 Scheduled Daily Scraping (Windows)
+
+The Windows executable can scrape on its own every day, without the window open:
+
+1. Enter your BGA credentials and API key in the Settings tab.
+2. Open the **Scheduler** tab, tick **Enable daily scraping**, and set **Run at** (24-hour `HH:MM`, default `03:00`) and **Games** (up to 200).
+3. Click **Save & Apply**. This creates the Windows scheduled task `BGA TM Scraper - Daily`.
+
+The task starts at the chosen time and checks again every hour, so a run missed because the PC was off is caught up later. Each run continues an unfinished assignment or requests a new one, and runs after the day is done or the daily replay limit was hit are skipped. **Aggressive mode** retries every hour even after the limit was reached.
+
+The task runs only while you are logged in to Windows. The Scheduler tab shows the task status and the history of past runs, **Run Now** starts a run immediately, and **View Log** opens `scheduler.log`. To stop, untick **Enable daily scraping** and click **Save & Apply**, which removes the task.
+
 ### 📱 GUI Screenshots and Workflow
 
 The GUI is organized into tabs for different functions:
 - **Settings**: One-time configuration
 - **Assignment**: Get tasks from the registry
 - **Scraping**: Execute tasks with progress tracking
+- **Scheduler**: Daily unattended scraping (Windows)
 - **Statistics**: View contributions and community data
 - **Download**: Export data for analysis
 
