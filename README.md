@@ -34,7 +34,6 @@ See [Headless Script](#headless-script-scrape_replayspy) for the details.
 - [Configuration](#configuration)
 - [How It Works](#how-it-works)
 - [File Organization](#file-organization)
-- [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 
 ## Overview
@@ -305,29 +304,6 @@ bga-tm-scraper/
         │   └── config_manager.py # GUI settings
         └── tabs/                 # One file per tab
 ```
-
-## Troubleshooting
-
-#### **Login**
-- **Invalid Credentials**: Verify your BGA email and password.
-- **Social Login (Google, Facebook, etc.)**: You have no BGA password until you set one: on the BGA login page, click "Forgot password". Your social login keeps working.
-- **Two-Factor Auth**: Not supported.
-
-#### **Chrome**
-- ChromeDriver is downloaded automatically to match your Chrome. If that fails, check that antivirus is not blocking the download, or set `CHROMEDRIVER_PATH` yourself.
-
-#### **Daily Replay Limit**
-- BGA limits replay views per account per day. The scraper detects the limit and stops. The GUI can continue the assignment after the reset; with the script, run it again.
-
-#### **GUI**
-- **Won't Start**: Ensure Python 3.7+ and tkinter are installed.
-- **Settings Not Saving**: Check file permissions in the application directory.
-
-#### **Headless Script**
-- **`No assignment available (API returned no data)`**: The registry request failed. Check `API_KEY`, and that `config.py` has no `API_BASE_URL` pointing somewhere else.
-- **`Assignment type 'indexing' not supported by this CLI`**: The registry is handing out indexing work at the moment. Use the GUI or try again later.
-- **`Authentication failed`**: Check `BGA_EMAIL`, `BGA_PASSWORD` and `CHROME_PATH` (the template's Windows path does not work on macOS or Linux).
-- **`urllib3 v2 only supports OpenSSL 1.1.1+ ... LibreSSL`** on macOS: A harmless warning from the system Python.
 
 ## Contributing
 
