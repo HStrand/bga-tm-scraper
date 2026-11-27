@@ -34,7 +34,6 @@ See [Headless Script](#headless-script-scrape_replayspy) for the details.
 - [Configuration](#configuration)
 - [How It Works](#how-it-works)
 - [File Organization](#file-organization)
-- [Analysis Tools](#analysis-tools)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 
@@ -44,7 +43,6 @@ See [Headless Script](#headless-script-scrape_replayspy) for the details.
 - **Indexes Terraforming Mars games** from BoardGameArena table pages
 - **Scrapes game logs** from BoardGameArena replay pages
 - **Extracts comprehensive game information** including moves, resources, VP progression
-- **Provides analysis tools** for studying game patterns and strategies
 - **Uploads everything to the central registry** behind [tfmstats.com](https://www.tfmstats.com)
 
 ### 🔧 Two Interfaces Available
@@ -239,7 +237,6 @@ Failed:     0
   ```
   0 6 * * * cd /path/to/bga-tm-scraper && python3 scrape_replays.py -n 150 >> scrape_replays.log 2>&1
   ```
-- **`main.py`** is the old local command-line tool. It is no longer supported and does not fetch assignments; `python main.py scrape-replays` is not this script.
 
 ## Configuration
 
@@ -299,153 +296,38 @@ bga-tm-scraper/
 │       ├── parser.py             # Game parsing logic
 │       └── bga_session.py        # BGA login and session handling
 │
-├── 📁 GUI Application
-│   └── gui/
-│       ├── main_window.py        # Main GUI window
-│       ├── api_client.py         # Registry API client (also used by the script)
-│       ├── scraper_wrapper.py    # GUI-scraper bridge
-│       ├── components/
-│       │   └── config_manager.py # GUI settings
-│       └── tabs/                 # One file per tab
-│
-└── 📁 Analysis Tools
-    └── analysis/                 # Analysis scripts
-```
-
-## Analysis Tools
-
-The project includes several analysis scripts in the `analysis/` directory:
-
-### Available Analysis Scripts:
-- **`analyze_corporation_stats.py`**: Corporation win rates and performance
-- **`analyze_award_win_rates.py`**: Award funding success rates
-- **`analyze_milestone_win_rates.py`**: Milestone claiming patterns
-- **`analyze_prelude_win_rates.py`**: Prelude card effectiveness
-- **`analyze_parameter_progression.py`**: Terraforming parameter trends
-- **`analyze_city_locations.py`**: City placement analysis
-- **`analyze_rush_ratio.py`**: Engine vs rush strategy analysis
-- **`analyze_average_elo.py`**: ELO progression analysis
-
-### Running Analysis:
-```bash
-# Example: Analyze corporation performance
-python analysis/analyze_corporation_stats.py
-
-# Most scripts work with the parsed JSON data automatically
-```
-
-## Sample Output
-
-### Game Data Structure (JSON excerpt):
-```json
-{
-  "replay_id": "689196352",
-  "player_perspective": "86296239",
-  "game_date": "2025-06-20",
-  "game_duration": "00:30",
-  "winner": "StrandedKnight",
-  "generations": 10,
-  "map": "Tharsis",
-  "prelude_on": true,
-  "colonies_on": false,
-  "corporate_era_on": true,
-  "players": {
-    "86296239": {
-      "player_name": "StrandedKnight",
-      "corporation": "Tharsis Republic",
-      "final_vp": 83,
-      "final_tr": 39,
-      "elo_data": {
-        "arena_points": 1788,
-        "arena_points_change": 34,
-        "game_rank": 469,
-        "game_rank_change": 16
-      },
-      "vp_breakdown": {
-        "tr": 39,
-        "awards": 5,
-        "milestones": 5,
-        "cities": 6,
-        "greeneries": 14,
-        "cards": 14
-      }
-    }
-  },
-  "moves": [
-    {
-      "move_number": 5,
-      "timestamp": "8:28:15",
-      "player_id": "86296239",
-      "action_type": "play_card",
-      "card_played": "Aquifer Turbines",
-      "description": "StrandedKnight plays card Aquifer Turbines",
-      "game_state": {
-        "generation": 1,
-        "temperature": -30,
-        "oxygen": 0,
-        "oceans": 0,
-        "player_vp": {
-          "86296239": {
-            "total": 20,
-            "total_details": {
-              "tr": 20,
-              "cards": 0,
-              "cities": 0,
-              "greeneries": 0
-            }
-          }
-        },
-        "player_trackers": {
-          "86296239": {
-            "M€": 16,
-            "Energy Production": 2,
-            "Heat": 0,
-            "Count of Power tags": 1
-          }
-        }
-      }
-    }
-  ]
-}
+└── 📁 GUI Application
+    └── gui/
+        ├── main_window.py        # Main GUI window
+        ├── api_client.py         # Registry API client (also used by the script)
+        ├── scraper_wrapper.py    # GUI-scraper bridge
+        ├── components/
+        │   └── config_manager.py # GUI settings
+        └── tabs/                 # One file per tab
 ```
 
 ## Troubleshooting
 
-### Common Issues
+#### **Login**
+- **Invalid Credentials**: Verify your BGA email and password.
+- **Social Login (Google, Facebook, etc.)**: You have no BGA password until you set one: on the BGA login page, click "Forgot password". Your social login keeps working.
+- **Two-Factor Auth**: Not supported.
 
-#### **ChromeDriver Problems**
-- **Automatic Installation**: ChromeDriver downloads automatically on first run
-- **Version Mismatch**: webdriver-manager handles Chrome compatibility automatically
-- **Manual Override**: Set `CHROMEDRIVER_PATH` in config if needed
-- **Permission Issues**: Check antivirus isn't blocking downloads
-
-#### **Authentication Issues**
-- **Invalid Credentials**: Verify BGA email/password in config
-- **Social Login (Google, Facebook, etc.)**: If you log in to BGA using a social login provider, you won't have a BGA-specific password. To create one, go to the BGA login page and click "Forgot password" to set a separate password for your account that you can use with this tool. This will not affect your ability to continue logging in with your social login provider.
-- **Session Expired**: Scraper handles re-authentication automatically
-- **Two-Factor Auth**: Not currently supported
+#### **Chrome**
+- ChromeDriver is downloaded automatically to match your Chrome. If that fails, check that antivirus is not blocking the download, or set `CHROMEDRIVER_PATH` yourself.
 
 #### **Daily Replay Limit**
-- **BGA Limitation**: BoardGameArena limits replay access per day
-- **Automatic Detection**: Scraper detects and reports limit reached
-- **Resume Next Day**: The GUI can continue the assignment after the reset; with the script, run it again
+- BGA limits replay views per account per day. The scraper detects the limit and stops. The GUI can continue the assignment after the reset; with the script, run it again.
 
-#### **GUI Issues**
-- **Won't Start**: Ensure Python 3.7+ and tkinter are installed
-- **Settings Not Saving**: Check file permissions in application directory
+#### **GUI**
+- **Won't Start**: Ensure Python 3.7+ and tkinter are installed.
+- **Settings Not Saving**: Check file permissions in the application directory.
 
-#### **Headless Script Issues**
-- **`Found 0 games needing replay processing` / `No games to process`**: You ran `python main.py scrape-replays`, the old tool. Run `python scrape_replays.py` instead.
+#### **Headless Script**
 - **`No assignment available (API returned no data)`**: The registry request failed. Check `API_KEY`, and that `config.py` has no `API_BASE_URL` pointing somewhere else.
 - **`Assignment type 'indexing' not supported by this CLI`**: The registry is handing out indexing work at the moment. Use the GUI or try again later.
 - **`Authentication failed`**: Check `BGA_EMAIL`, `BGA_PASSWORD` and `CHROME_PATH` (the template's Windows path does not work on macOS or Linux).
 - **`urllib3 v2 only supports OpenSSL 1.1.1+ ... LibreSSL`** on macOS: A harmless warning from the system Python.
-
-### Getting Help
-
-1. **Check the output**: The script prints its log to the terminal; the GUI shows it in the Scraping tab
-2. **Verify Config**: Ensure all required settings are properly configured
-3. **Test Connection**: Use GUI "Test Connection" buttons to verify setup
 
 ## Contributing
 
@@ -481,25 +363,5 @@ This project is for educational and research purposes. Please respect BoardGameA
 - **Personal Use**: Intended for personal analysis and research
 - **Data Sharing**: Be mindful of player privacy when sharing data
 - **Server Load**: Use appropriate delays to avoid overloading BGA servers
-
----
-
-## 🎯 Quick Reference
-
-### Most Common Commands
-```bash
-# GUI (recommended for beginners)
-python gui_main.py
-
-# Headless: request and scrape 200 games
-python scrape_replays.py
-
-# Headless: request and scrape 50 games
-python scrape_replays.py -n 50
-```
-
-### Key Files to Know
-- `config.py` - Settings for the headless script
-- `config.example.py` - Template for `config.py`
 
 Happy scraping! 🚀
