@@ -260,6 +260,60 @@ for game in GAMES:
         if tiles.get("Nuclear Zone") != "Olympus Mons (8,3)":
             takeback_problems.append(f"929799439 move 52: special_tiles lacks Nuclear Zone on Olympus Mons, got {tiles}")
 
+# Names in the scoring breakdown must not depend on the language of the BGA account that saved
+# the page. A page saved after rendering carries data-name attributes in that language (awards
+# "Potentat ziemski", "Pankkiiri" reached the registry this way); token_types in the same page
+# holds the game's own English names. Simulated by adding rendered elements to a sample page.
+import re
+
+language_problems = []
+with open(GAMES[0]["replay"], "r", encoding="utf-8") as f:
+    plain_html = f.read()
+token_types = parser._extract_token_types(plain_html)
+gamelogs = parser._extract_g_gamelogs(plain_html)
+rendered = []
+named = set()
+for token_id, token in token_types.items():
+    if not isinstance(token, dict) or not token_id.startswith(("award_", "milestone_", "card_main_", "hex_")):
+        continue
+    if isinstance(token.get("name") or token.get("tooltip_action"), str):
+        named.add(token_id)
+        rendered.append(f'<div class="rendered" id="{token_id}" data-name="XX {token_id}"></div>')
+for row in range(0, 10):
+    for col in range(0, 10):
+        if f"hex_{row}_{col}" not in named:
+            rendered.append(f'<div class="rendered" id="hex_{row}_{col}" data-name="Hellas Ruutu {row},{col}"></div>')
+translated_html = plain_html + "\n" + "\n".join(rendered)
+if not parser._extract_award_names(translated_html) or not parser._extract_hex_names(translated_html):
+    language_problems.append("the simulated rendered elements were not picked up; the check tests nothing")
+
+
+def detail_keys(progression):
+    keys = set()
+    for entry in progression:
+        for player_vp in (entry.get("vp_data") or {}).values():
+            for items in ((player_vp or {}).get("details") or {}).values():
+                if isinstance(items, dict):
+                    keys.update(items.keys())
+    return keys
+
+
+plain_keys = detail_keys(parser._extract_vp_progression(plain_html, gamelogs, token_types))
+translated_keys = detail_keys(parser._extract_vp_progression(translated_html, gamelogs, token_types))
+if not plain_keys:
+    language_problems.append("no scoring breakdown found in the sample; the check tests nothing")
+for key in sorted(translated_keys):
+    if key.startswith("XX ") or "Ruutu" in key:
+        language_problems.append(f"scoring breakdown uses the page's name {key!r}")
+# An unnamed hex keeps its coordinates under the English word.
+if any("Ruutu" in k for k in translated_keys) or not any(re.fullmatch(r"Hellas Hex \d+,\d+", k) for k in translated_keys):
+    language_problems.append("unnamed hexes are not named '<map> Hex r,c' from a translated page")
+if language_problems:
+    print(f"\nFAILED: {len(language_problems)} language problem(s)")
+    for problem in language_problems[:15]:
+        print(f"  {problem}")
+    raise SystemExit(1)
+
 # Dates written with slashes are month first, and never land in the future.
 from datetime import datetime
 from bga_tm_scraper.dates import parse_slash_date

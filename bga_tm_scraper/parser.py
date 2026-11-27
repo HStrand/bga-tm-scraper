@@ -2659,22 +2659,31 @@ class Parser:
         award_names = self._extract_award_names(html_content)
         hex_names = self._extract_hex_names(html_content)
 
-        # Fallback to token_types for any missing name mappings
+        # The data-name attributes exist only in a page saved after rendering, and they are in the
+        # language of the BGA account that saved it (awards came out as "Potentat ziemski" or
+        # "Pankkiiri"). token_types holds the game's own English names, the ones the move
+        # descriptions use, so it wins; the page's names only fill what token_types lacks.
         if token_types:
-            if not card_names:
-                card_names = self._extract_card_names_from_token_types(token_types)
+            card_names.update(self._extract_card_names_from_token_types(token_types))
+            named_hexes = set()
             for token_id, token_data in token_types.items():
                 if not isinstance(token_data, dict):
                     continue
                 name = token_data.get('name') or token_data.get('tooltip_action')
                 if not isinstance(name, str) or not name.strip():
                     continue
-                if token_id.startswith('milestone_') and token_id not in milestone_names:
+                if token_id.startswith('milestone_'):
                     milestone_names[token_id] = name.strip()
-                elif token_id.startswith('award_') and token_id not in award_names:
+                elif token_id.startswith('award_'):
                     award_names[token_id] = name.strip()
-                elif token_id.startswith('hex_') and token_id not in hex_names:
+                elif token_id.startswith('hex_'):
                     hex_names[token_id] = name.strip()
+                    named_hexes.add(token_id)
+            # A hex without a name of its own is named only in the page, as
+            # "<map> <word for hex> r,c"; keep the coordinates and write the word in English.
+            for hex_id, hex_name in hex_names.items():
+                if hex_id not in named_hexes:
+                    hex_names[hex_id] = re.sub(r'\S+ (\d+,\d+)$', r'Hex \1', hex_name)
 
         # Extract tile-to-hex mapping from gamelogs
         tile_to_hex = self._extract_tile_to_hex_mapping(gamelogs)
