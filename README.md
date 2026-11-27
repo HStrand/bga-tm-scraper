@@ -1,6 +1,6 @@
 # Terraforming Mars BGA Scraper
 
-A comprehensive Python tool for scraping and analyzing Terraforming Mars game data from BoardGameArena. Features both a powerful CLI interface and a user-friendly desktop GUI application.
+A comprehensive Python tool for scraping and analyzing Terraforming Mars game data from BoardGameArena. It comes as a desktop GUI application and as a headless script (`scrape_replays.py`) for unattended runs.
 
 ## 🚀 Quick Start
 
@@ -17,18 +17,20 @@ pip install -r requirements_gui.txt
 python gui_main.py
 ```
 
-### Command Line Interface
+### Headless script (macOS, Linux, servers, scheduled runs)
 ```bash
 pip install -r requirements.txt
-python main.py status
+cp config.example.py config.py   # then fill in BGA_EMAIL, BGA_PASSWORD, API_KEY, CHROME_PATH
+python scrape_replays.py -n 50
 ```
+See [Headless Script](#headless-script-scrape_replayspy) for the details.
 
 ## 📋 Table of Contents
 
 - [Overview](#overview)
 - [Installation](#installation)
 - [GUI Application](#gui-application)
-- [CLI Interface](#cli-interface)
+- [Headless Script](#headless-script-scrape_replayspy)
 - [Configuration](#configuration)
 - [How It Works](#how-it-works)
 - [File Organization](#file-organization)
@@ -43,7 +45,7 @@ python main.py status
 - **Scrapes game logs** from BoardGameArena replay pages
 - **Extracts comprehensive game information** including moves, resources, VP progression
 - **Provides analysis tools** for studying game patterns and strategies
-- **Supports both local and cloud workflows** with API integration
+- **Uploads everything to the central registry** behind [tfmstats.com](https://www.tfmstats.com)
 
 ### 🔧 Two Interfaces Available
 
@@ -53,11 +55,10 @@ python main.py status
 - Built-in data download and analysis
 - No command-line knowledge required
 
-#### **CLI Interface** - Powerful command-line tool with:
-- Flexible batch processing
-- Advanced filtering and targeting options
-- Integration with existing workflows
-- Scriptable automation
+#### **Headless script** (`scrape_replays.py`) - the same replay scraping without a window:
+- Requests an assignment, scrapes it and uploads the results in one run
+- Runs on Windows, macOS and Linux
+- Suited to cron, Task Scheduler and servers
 
 ## Installation
 
@@ -74,41 +75,35 @@ python main.py status
    cd bga-tm-scraper
    ```
 
-2. **Choose your interface and install dependencies**
-   
-   **For GUI users:**
+2. **Install dependencies**
+
+   **For the GUI:**
    ```bash
    pip install -r requirements_gui.txt
    ```
-   
-   **For CLI users:**
+
+   **For the headless script:**
    ```bash
    pip install -r requirements.txt
    ```
 
-3. **Configure your settings**
-   ```bash
-   cp config.example.py config.py
-   # Edit config.py with your BGA credentials
-   ```
+3. **Run it**
 
-4. **Verify installation**
-   
-   **GUI:**
+   **GUI** (settings are entered in the Settings tab):
    ```bash
    python gui_main.py
    ```
-   
-   **CLI:**
+
+   **Headless script** (settings come from `config.py`, see [Headless Script](#headless-script-scrape_replayspy)):
    ```bash
-   python main.py status
+   python scrape_replays.py
    ```
 
 ### Important Notes
 - **Social Login Users (Google, Facebook, etc.)**: If you log in to BGA using a social login provider, you won't have a BGA-specific password. To create one, go to the BGA login page and click "Forgot password" to set a separate password for your account. This will not affect your ability to continue logging in with your social login provider.
 - **ChromeDriver is installed automatically** - no manual setup required!
 - **BGA Daily Replay Limit**: BoardGameArena limits replay access per day
-- **API Key**: Optional for cloud features and assignments
+- **API Key**: Required to receive assignments and upload results
 
 ## GUI Application
 
@@ -176,184 +171,89 @@ The GUI is organized into tabs for different functions:
 - **Statistics**: View contributions and community data
 - **Download**: Export data for analysis
 
-## CLI Interface
+## Headless Script (`scrape_replays.py`)
 
-### 🖥️ Command Line Features
+`scrape_replays.py` does what "Get Next Assignment" followed by "Start Scraping" does in the GUI, in one unattended run:
 
-The CLI provides powerful batch processing and automation capabilities.
+1. Requests a replay scraping assignment of up to N games from the registry.
+2. Starts headless Chrome and logs in to BGA with your account.
+3. For each game: opens the replay, parses it and uploads the game log and the replay page.
+4. Stops when the assignment is done or BGA's daily replay limit is reached, and prints a summary.
 
-#### **Available Commands:**
+### Setup
 
-### `scrape-tables` - Table metadata scraping
-Scrapes table pages to identify Arena games and extract metadata.
+1. **Install Python 3 and Google Chrome**, then the dependencies (on macOS use `python3` / `pip3`):
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-```bash
-# API mode - gets players from cloud API (requires API_KEY)
-python main.py scrape-tables
+2. **Create `config.py`** in the repository root from the template:
+   ```bash
+   cp config.example.py config.py
+   ```
+   Copy the whole file; the scraper reads more of it than the values below. Then edit:
 
-# Manual mode - specific players
-python main.py scrape-tables 12345678 87654321
+   | Setting | Value |
+   |---|---|
+   | `BGA_EMAIL`, `BGA_PASSWORD` | Your BGA login. With a social login (Google, Facebook, ...), set a BGA password first via "Forgot password". The email is also the name your scrapes are credited to. |
+   | `API_KEY` | Your registry API key. |
+   | `CHROME_PATH` | Path to the Chrome executable, or `None` to let Selenium find it. The template holds the Windows path; on macOS use `None` or `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. |
+   | `CHROMEDRIVER_PATH` | Leave as `None`; ChromeDriver is downloaded automatically. |
+   | `REQUEST_DELAY` | Seconds to wait between games. |
 
-# Composite key mode - specific games
-python main.py scrape-tables 670153426:91334215 665079560:86296239
+   Do not add `API_BASE_URL` unless you run your own registry; without it the script uses the production registry.
 
-# Mixed mode - combine player IDs and composite keys
-python main.py scrape-tables 12345678 670153426:91334215
+### Run
 
-# Upload to API
-python main.py scrape-tables --upload-to-api 12345678
-```
-
-### `scrape-complete` - Full workflow
-Complete scraping: tables + replays + parsing in one command.
-
-```bash
-# Process all players
-python main.py scrape-complete --all --update-players
-
-# Specific players
-python main.py scrape-complete 12345678 87654321
-
-# Specific games via composite keys
-python main.py scrape-complete 670153426:91334215 665079560:86296239
-
-# Upload parsed games to API
-python main.py scrape-complete --upload-to-api 12345678
-
-# Retry failed games
-python main.py scrape-complete 12345678 --retry-failed
-```
-
-### `scrape-replays` - Replay processing
-Scrapes replays and parses games (requires existing table HTML).
+Run from the repository root:
 
 ```bash
-# Process all games needing replays
-python main.py scrape-replays
+# Request and scrape 200 games (the default and the maximum)
+python scrape_replays.py
 
-# Specific games
-python main.py scrape-replays 670153426:91334215 665079560:86296239
-
-# Upload to API
-python main.py scrape-replays --upload-to-api
+# Request and scrape 50 games
+python scrape_replays.py -n 50
 ```
 
-### `parse` - Game parsing only
-Parses games with existing HTML files.
+A working run starts like this and ends with a summary:
 
-```bash
-# Parse all ready games
-python main.py parse
-
-# Parse specific games
-python main.py parse 670153426:91334215 665079560:86296239
-
-# Reparse already parsed games
-python main.py parse --reparse
-
-# Upload to API
-python main.py parse --upload-to-api 670153426:91334215
+```
+12:00:01 | INFO     | scrape_replays | Requesting new assignment for you@example.com (count=50)
+12:00:03 | INFO     | scrape_replays | Received replay scraping assignment with 50 games
+12:00:21 | INFO     | scrape_replays | [1/50] Processing game 670153426 (version 250604-1037) ...
+12:00:40 | INFO     | scrape_replays |   Uploaded logs for game 670153426
+...
+Replay scraping summary
+----------------------
+Processed:  50
+Successful: 50
+Failed:     0
 ```
 
-### `update-players` - Player registry management
-Updates the player registry with latest leaderboard data.
+### Good to know
 
-```bash
-# Default count (from config)
-python main.py update-players
-
-# Specific number of top players
-python main.py update-players --count 500
-```
-
-### `status` - Registry information
-Shows current state of the games registry.
-
-```bash
-# Basic status
-python main.py status
-
-# Detailed breakdown
-python main.py status --detailed
-```
-
-#### **Composite Key Format:**
-Use `table_id:player_perspective` to target specific games:
-- `670153426:91334215` = Table 670153426 from player 91334215's perspective
-- Allows precise control over which games to process
-
-#### **Common Workflows:**
-
-**Initial Setup:**
-```bash
-# 1. Update player registry
-python main.py update-players --count 100
-
-# 2. Check status
-python main.py status --detailed
-
-# 3. Start scraping
-python main.py scrape-complete --all
-```
-
-**Targeted Processing:**
-```bash
-# Process specific players
-python main.py scrape-complete 12345678 87654321
-
-# Process failed games
-python main.py scrape-replays 670153426:91334215 --retry-failed
-
-# Reparse with new parser version
-python main.py parse --reparse
-```
+- **Daily limit**: BGA allows a limited number of replay views per account per day. The script stops at the first game BGA refuses. Request no more games than you have views left; the games you do not get to stay reserved for you for 24 hours before others can be given them.
+- **No resume**: every run requests a new assignment. Unlike the GUI, the script does not continue an unfinished one.
+- **Indexing assignments**: when the registry is low on games to scrape it hands out indexing work instead, and the script exits with `Assignment type 'indexing' not supported by this CLI`. Use the GUI for those, or try again later.
+- **Scheduling**: the script needs no input, so it can run from cron or Task Scheduler, for example once a day:
+  ```
+  0 6 * * * cd /path/to/bga-tm-scraper && python3 scrape_replays.py -n 150 >> scrape_replays.log 2>&1
+  ```
+- **`main.py`** is the old local command-line tool. It is no longer supported and does not fetch assignments; `python main.py scrape-replays` is not this script.
 
 ## Configuration
 
-### Basic Configuration (`config.py`)
+### Headless script (`config.py`)
 
-```python
-# BGA Credentials (Required)
-BGA_EMAIL = "your_email@example.com"
-BGA_PASSWORD = "your_password"
-
-# API Integration (Optional)
-API_KEY = "your_api_key_here"  # For cloud features
-
-# Browser Settings (Auto-configured)
-CHROMEDRIVER_PATH = None  # Uses webdriver-manager (recommended)
-CHROME_PATH = None  # Auto-detected
-USE_WEBDRIVER_MANAGER = True
-
-# Scraping Settings
-REQUEST_DELAY = 2  # Seconds between requests
-TOP_N_PLAYERS = 1000  # Default player count
-
-# Speed Profiles
-SPEED_PROFILE = "NORMAL"  # Options: "FAST", "NORMAL", "SLOW", "CUSTOM"
-
-# Data Directories
-RAW_DATA_DIR = "data/raw"
-PARSED_DATA_DIR = "data/parsed"
-REGISTRY_DATA_DIR = "data/registry"
-
-# Email Notifications (Optional)
-EMAIL_ON_COMPLETION = False
-EMAIL_ON_ERROR = False
-EMAIL_ON_DAILY_LIMIT = True
-```
+Copy `config.example.py` to `config.py` and set the values listed under [Setup](#setup). `config.py` holds your password and API key: keep it out of version control.
 
 ### GUI Configuration
 
-The GUI uses `gui_config.json` (auto-created) for interface-specific settings:
-- Window size and position
-- Last selected tabs
-- UI preferences
-- Assignment history
+The GUI keeps its own settings (credentials, API key, scraping preferences, current assignment), entered in the Settings tab. It does not read `config.py`.
 
 ### Speed Profiles
 
-Choose scraping speed based on your needs:
+`SPEED_PROFILE` in `config.py` sets the scraper's page delays:
 
 - **FAST**: Minimal delays, higher risk of rate limiting
 - **NORMAL**: Balanced speed and reliability (recommended)
@@ -364,11 +264,11 @@ Choose scraping speed based on your needs:
 
 ### 🔄 Data Flow Overview
 
-1. **Player Discovery**: Fetch top Arena players from BGA leaderboards
-2. **Table Scraping**: Visit player game histories, extract table metadata
-3. **Replay Scraping**: Download detailed replay HTML for Arena games
-4. **Game Parsing**: Extract complete game data from HTML files
-5. **Data Export**: Generate structured JSON files with game analysis
+1. **Indexing**: games of top Arena players are registered in the central registry from their BGA table pages (players, ELO, map, expansions, date).
+2. **Assignment**: a contributor's GUI or `scrape_replays.py` asks the registry for games that have not been scraped yet.
+3. **Replay Scraping**: the replay page of each game is opened with the contributor's BGA account.
+4. **Game Parsing**: the complete game log is extracted from the replay page.
+5. **Upload**: the parsed game and the replay page are stored in the registry, which feeds [tfmstats.com](https://www.tfmstats.com).
 
 ### 📊 Data Extraction
 
@@ -383,72 +283,33 @@ Choose scraping speed based on your needs:
 - VP progression throughout the game
 - Card plays, tile placements, awards/milestones
 
-### 🗃️ Registry System
-
-The scraper maintains registries to track progress:
-- **Games Registry** (`data/registry/games.csv`): Processing status
-- **Players Registry** (`data/registry/players.csv`): Player information
-- Prevents duplicate processing
-- Tracks scraping and parsing timestamps
-
 ## File Organization
 
 ```
 bga-tm-scraper/
-├── 📁 Core Application
-│   ├── main.py                    # CLI entry point
-│   ├── gui_main.py               # GUI entry point
-│   ├── config.py                 # Configuration settings
+├── 📁 Entry points
+│   ├── gui_main.py               # GUI
+│   ├── scrape_replays.py         # Headless replay scraping
+│   ├── config.example.py         # Template for config.py (headless script)
 │   └── requirements*.txt         # Dependencies
 │
 ├── 📁 Core Modules
 │   └── bga_tm_scraper/
 │       ├── scraper.py            # Web scraping logic
 │       ├── parser.py             # Game parsing logic
-│       ├── games_registry.py     # Registry management
-│       ├── players_registry.py   # Player management
-│       ├── bga_session.py        # BGA session handling
-│       ├── email_notifier.py     # Email notifications
-│       └── session_tracker.py    # Session tracking
+│       └── bga_session.py        # BGA login and session handling
 │
 ├── 📁 GUI Application
 │   └── gui/
 │       ├── main_window.py        # Main GUI window
-│       ├── api_client.py         # API integration
+│       ├── api_client.py         # Registry API client (also used by the script)
 │       ├── scraper_wrapper.py    # GUI-scraper bridge
 │       ├── components/
-│       │   └── config_manager.py # Configuration UI
-│       └── tabs/
-│           ├── settings_tab.py   # Settings interface
-│           ├── assignment_tab.py # Assignment management
-│           ├── scraping_tab.py   # Scraping operations
-│           ├── statistics_tab.py # Statistics display
-│           └── download_tab.py   # Data download
+│       │   └── config_manager.py # GUI settings
+│       └── tabs/                 # One file per tab
 │
-├── 📁 Data Storage
-│   └── data/
-│       ├── raw/                  # Raw HTML files
-│       │   └── {player_id}/
-│       │       ├── table_{table_id}.html
-│       │       └── replay_{table_id}.html
-│       ├── parsed/               # Processed JSON files
-│       │   └── {player_id}/
-│       │       ├── game_{table_id}.json
-│       │       └── complete_summary.json
-│       └── registry/             # Registry files
-│           ├── games.csv         # Games tracking
-│           └── players.csv       # Players list
-│
-├── 📁 Analysis Tools
-│   └── analysis/
-│       ├── analyze_*.py          # Various analysis scripts
-│       ├── preludes.json         # Prelude data
-│       └── tiles.json            # Tile data
-│
-└── 📁 Logs and Config
-    ├── scraper.log              # Application logs
-    ├── gui_config.json          # GUI configuration
-    └── config.example.py        # Configuration template
+└── 📁 Analysis Tools
+    └── analysis/                 # Analysis scripts
 ```
 
 ## Analysis Tools
@@ -567,26 +428,24 @@ python analysis/analyze_corporation_stats.py
 #### **Daily Replay Limit**
 - **BGA Limitation**: BoardGameArena limits replay access per day
 - **Automatic Detection**: Scraper detects and reports limit reached
-- **Email Notifications**: Optional alerts when limit is hit
-- **Resume Next Day**: Processing resumes automatically after reset
+- **Resume Next Day**: The GUI can continue the assignment after the reset; with the script, run it again
 
 #### **GUI Issues**
 - **Won't Start**: Ensure Python 3.7+ and tkinter are installed
 - **Settings Not Saving**: Check file permissions in application directory
 
+#### **Headless Script Issues**
+- **`Found 0 games needing replay processing` / `No games to process`**: You ran `python main.py scrape-replays`, the old tool. Run `python scrape_replays.py` instead.
+- **`No assignment available (API returned no data)`**: The registry request failed. Check `API_KEY`, and that `config.py` has no `API_BASE_URL` pointing somewhere else.
+- **`Assignment type 'indexing' not supported by this CLI`**: The registry is handing out indexing work at the moment. Use the GUI or try again later.
+- **`Authentication failed`**: Check `BGA_EMAIL`, `BGA_PASSWORD` and `CHROME_PATH` (the template's Windows path does not work on macOS or Linux).
+- **`urllib3 v2 only supports OpenSSL 1.1.1+ ... LibreSSL`** on macOS: A harmless warning from the system Python.
+
 ### Getting Help
 
-1. **Check Logs**: Review `scraper.log` for detailed error information
+1. **Check the output**: The script prints its log to the terminal; the GUI shows it in the Scraping tab
 2. **Verify Config**: Ensure all required settings are properly configured
 3. **Test Connection**: Use GUI "Test Connection" buttons to verify setup
-4. **Registry Status**: Run `python main.py status --detailed` for diagnostics
-
-### Debug Mode
-
-Enable detailed logging by modifying the logging level in `main.py`:
-```python
-logging.basicConfig(level=logging.DEBUG)  # More verbose output
-```
 
 ## Contributing
 
@@ -632,28 +491,15 @@ This project is for educational and research purposes. Please respect BoardGameA
 # GUI (recommended for beginners)
 python gui_main.py
 
-# CLI status check
-python main.py status
+# Headless: request and scrape 200 games
+python scrape_replays.py
 
-# Update players and start scraping
-python main.py update-players --count 100
-python main.py scrape-complete --all
-
-# Process specific games
-python main.py scrape-complete 670153426:91334215
+# Headless: request and scrape 50 games
+python scrape_replays.py -n 50
 ```
 
 ### Key Files to Know
-- `config.py` - Main configuration
-- `gui_config.json` - GUI settings (auto-created)
-- `scraper.log` - Application logs
-- `data/registry/games.csv` - Processing status
-- `data/parsed/{player_id}/` - Your scraped game data
-
-### Support
-- Check logs first: `scraper.log`
-- Verify config: `config.py`
-- Test setup: `python main.py status`
-- GUI diagnostics: Settings tab "Test Connection" buttons
+- `config.py` - Settings for the headless script
+- `config.example.py` - Template for `config.py`
 
 Happy scraping! 🚀
