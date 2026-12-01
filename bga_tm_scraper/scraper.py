@@ -51,6 +51,9 @@ class TMScraper:
         
         # Debug artifacts control - disabled by default for end users
         self.debug_artifacts_enabled = bool(os.environ.get("BGA_TM_DEBUG", ""))
+
+        # Why the last scrape_replay() returned None: {"reason", "detail", "page_html"}.
+        self.last_failure: Optional[Dict] = None
         
         # Try to load credentials from config if not provided
         if not self.email or not self.password:
@@ -85,6 +88,19 @@ class TMScraper:
             self.speed_profile = "DEFAULT"
             logger.warning("Could not load speed settings from config, using defaults")
     
+    def _note_failure(self, reason: str, detail: str = "", exc: Optional[BaseException] = None) -> None:
+        """Remember why a scrape failed (with the page it failed on) and return None."""
+        page_html = None
+        try:
+            if self.driver:
+                page_html = self.driver.page_source
+        except Exception:
+            pass
+        self.last_failure = {"reason": reason, "detail": detail, "page_html": page_html}
+        if exc is not None:
+            self.last_failure["exc"] = exc
+        return None
+
     def _debug_enabled(self) -> bool:
         """Check if debug artifacts should be enabled"""
         return (self.debug_artifacts_enabled or 
@@ -1871,12 +1887,14 @@ class TMScraper:
             
         if not self.driver:
             raise RuntimeError("Browser not started. Call start_browser() first.")
-        
+
+        self.last_failure = None
+
         # Extract replay ID from URL
         replay_id = self._extract_replay_id(url)
         if not replay_id:
             logger.error(f"Could not extract replay ID from {url}")
-            return None
+            return self._note_failure("bad_replay_url", url)
         
         logger.info(f"Scraping replay {replay_id}")
         
@@ -1934,7 +1952,7 @@ class TMScraper:
                         self._dump_replay_debug_artifacts(replay_id, nav_url, meta, self.driver.page_source or "")
                     except Exception:
                         pass
-                    return None
+                    return self._note_failure("auth_failed", "redirected to the BGA login page and logging in again failed")
 
             # Wait for replay content to load using smart detection (capped at ~3s)
             if not self._wait_for_replay_content_to_load(replay_id):
@@ -1982,14 +2000,14 @@ class TMScraper:
                         self._dump_replay_debug_artifacts(replay_id, nav_url, meta, self.driver.page_source or "")
                     except Exception:
                         pass
-                    return None
+                    return self._note_failure("auth_failed", "BGA answered 'must be logged in' and logging in again failed")
 
                 # After successful re-authentication, get the fresh page source
                 page_source = self.driver.page_source
 
             if 'fatal error' in page_source.lower() and 'must be logged' not in page_source.lower():
                 print("❌ Fatal error on page - replay might not be accessible")
-                return None
+                return self._note_failure("bga_fatal_error", "BGA showed a 'fatal error' page for this replay")
             
             # Try fetching iframe src directly if present and logs not evident
             if ('replaylogs_move' not in page_source.lower()) and ('g_gamelogs' not in page_source.lower()):
@@ -2130,9 +2148,9 @@ class TMScraper:
             return replay_data
             
         except Exception as e:
-            logger.error(f"Error scraping replay {replay_id}: {e}")
+            logger.error(f"Error scraping replay {replay_id}: {e}", exc_info=True)
             print(f"❌ Error scraping replay: {e}")
-            return None
+            return self._note_failure("browser_error", f"{type(e).__name__}: {e}", exc=e)
     
     def scrape_player_game_history(self, player_id: str, max_clicks: int = 1000,
                                  click_delay: Optional[float] = None,

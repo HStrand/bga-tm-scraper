@@ -82,3 +82,6 @@ Thumbs.db
 chrome_debug.log
 
 data/rescraped/
+
+# Client diagnostics (client.log, failures.jsonl, pages of failed games)
+debug/

@@ -35,6 +35,10 @@ def main():
     )
     args = parser.parse_args()
 
+    # A windowed build has no console: without this, every module's log is lost.
+    from bga_tm_scraper.diagnostics import setup_logging
+    setup_logging("scheduled run" if args.scheduled_run else "gui")
+
     if args.scheduled_run:
         from scheduler.runner import run_scheduled_scraping
         sys.exit(run_scheduled_scraping())

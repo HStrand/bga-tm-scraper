@@ -148,6 +148,7 @@ class MainWindow:
         # Help menu
         help_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Help", menu=help_menu)
+        help_menu.add_command(label="Open debug folder", command=self.open_debug_folder)
         help_menu.add_command(label="About", command=self.show_about)
     
     def create_tabs(self):
@@ -389,6 +390,14 @@ class MainWindow:
             except Exception as e:
                 messagebox.showerror("Export Error", f"Failed to export config:\n{str(e)}")
     
+    def open_debug_folder(self):
+        """Open the folder with client.log, failures.jsonl and the pages of failed games"""
+        try:
+            from bga_tm_scraper.diagnostics import debug_dir
+            os.startfile(debug_dir())
+        except Exception as e:
+            messagebox.showerror("Debug folder", f"Could not open the debug folder:\n{str(e)}")
+
     def show_about(self):
         """Show about dialog"""
         about_text = """Terraforming Mars gamelog scraper for Board Game Arena

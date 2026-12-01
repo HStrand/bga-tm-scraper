@@ -10,6 +10,8 @@ import json
 import logging
 from typing import List, Optional, Dict, Any
 
+from bga_tm_scraper.diagnostics import redact
+
 logger = logging.getLogger(__name__)
 
 # The replay page comes from the contributor's logged-in BGA session and carries a per-session
@@ -38,6 +40,8 @@ class APIClient:
         self.base_url = base_url
         self.version = version
         self.timeout = 60  # Default timeout for requests
+        # Why the last request failed: {"reason", "detail"}; None after a successful request.
+        self.last_error: Optional[Dict[str, str]] = None
     
     def _make_request(self, endpoint: str, method: str = "GET", data: Dict = None, params: Dict = None) -> Optional[Dict]:
         """
@@ -52,6 +56,7 @@ class APIClient:
         Returns:
             dict: Response data or None if failed
         """
+        self.last_error = None
         try:
             # Build URL with API key
             url = f"{self.base_url}/{endpoint}"
@@ -90,10 +95,25 @@ class APIClient:
                 return {"response": response.text}
                 
         except requests.exceptions.RequestException as e:
-            logger.error(f"API request failed for {endpoint}: {e}")
+            # The registry explains a rejection in the response body; keep it. The exception text
+            # holds the full URL including the key, so it is redacted before it goes anywhere.
+            resp = getattr(e, 'response', None)
+            if resp is not None:
+                body = redact((resp.text or '').strip())[:1000]
+                self.last_error = {
+                    'reason': f"http_{resp.status_code}",
+                    'detail': f"{endpoint} answered {resp.status_code} {resp.reason}: {body or '(empty body)'}",
+                }
+            else:
+                self.last_error = {
+                    'reason': 'timeout' if isinstance(e, requests.exceptions.Timeout) else 'network_error',
+                    'detail': f"{endpoint}: {type(e).__name__}: {redact(e)}",
+                }
+            logger.error(f"API request failed: {self.last_error['detail']}")
             return None
         except Exception as e:
-            logger.error(f"Unexpected error in API request for {endpoint}: {e}")
+            self.last_error = {'reason': 'client_error', 'detail': f"{endpoint}: {type(e).__name__}: {redact(e)}"}
+            logger.error(f"Unexpected error in API request: {self.last_error['detail']}", exc_info=True)
             return None
     
     def get_next_player_to_index(self) -> Optional[str]:
@@ -242,7 +262,7 @@ class APIClient:
             logger.info(f"Stored replay page for table {table_id} ({len(body)} bytes gzipped)")
             return True
         except requests.exceptions.RequestException as e:
-            logger.warning(f"Storing the replay page for table {table_id} failed: {e}")
+            logger.warning(f"Storing the replay page for table {table_id} failed: {redact(e)}")
             return False
         except Exception as e:
             logger.warning(f"Unexpected error storing the replay page for table {table_id}: {e}")

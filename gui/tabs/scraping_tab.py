@@ -1044,26 +1044,32 @@ class ScrapingTab:
                                 scraper.last_replay_html = (None, None)
                             else:
                                 self.failed_items += 1
-                                self.frame.after(0, lambda tid=table_id: 
-                                               self.log_message(f"❌ Failed to upload logs for game {tid} to API"))
+                                why = self._record_failure(table_id, game, dict(
+                                    api_client.last_error or {'reason': 'rejected', 'detail': 'StoreGameLog did not accept the game'},
+                                    stage='upload'))
+                                self.frame.after(0, lambda tid=table_id, w=why:
+                                               self.log_message(f"❌ Game {tid} failed ({w})"))
                         else:
                             self.failed_items += 1
-                            self.frame.after(0, lambda tid=table_id: 
-                                           self.log_message(f"❌ Failed to scrape and parse game {tid}"))
-                    
+                            why = self._record_failure(table_id, game, getattr(scraper, 'last_failure', None))
+                            self.frame.after(0, lambda tid=table_id, w=why:
+                                           self.log_message(f"❌ Game {tid} failed ({w})"))
+
                     except Exception as e:
                         self.failed_items += 1
                         error_msg = str(e)
-                        
+
                         # Check for daily limit in exception message
                         if "daily limit" in error_msg.lower() or "limit reached" in error_msg.lower():
                             self.frame.after(0, lambda: self.log_message("🚫 Daily replay limit reached - stopping scraping"))
                             self.frame.after(0, lambda: self._handle_daily_limit_reached())
                             break  # Stop processing more games
-                        
-                        logger.error(f"Error processing game {table_id}: {e}")
-                        self.frame.after(0, lambda tid=table_id, err=error_msg: 
-                                       self.log_message(f"❌ Error processing game {tid}: {err}"))
+
+                        why = self._record_failure(table_id, game, {
+                            'stage': 'scrape', 'reason': 'client_error',
+                            'detail': f"{type(e).__name__}: {e}", 'exc': e})
+                        self.frame.after(0, lambda tid=table_id, w=why:
+                                       self.log_message(f"❌ Game {tid} failed ({w})"))
                     
                     # Update progress tracking for this game
                     self._update_progress_tracking(table_id, success)
@@ -1080,6 +1086,10 @@ class ScrapingTab:
                     self.frame.after(0, lambda: self.log_message(
                         f"📊 Replay scraping: {self.successful_items}/{self.completed_items} games processed successfully"
                     ))
+                    if self.failed_items > 0:
+                        self.frame.after(0, lambda: self.log_message(
+                            "🔍 Details of the failed games are in the debug folder (Help > Open debug folder)"
+                        ))
                 else:
                     self.frame.after(0, lambda: self.log_message("ℹ️ No games were processed"))
                     
@@ -1306,6 +1316,27 @@ class ScrapingTab:
             self.existing_progress["counters"]["total_items"] = self.total_items
             self.config_manager.save_assignment_progress(self.current_assignment_id, self.existing_progress)
     
+    def _record_failure(self, table_id: str, game: dict, failure: dict = None) -> str:
+        """Write a failed game to debug/failures.jsonl; returns the one-line reason for the activity log."""
+        from bga_tm_scraper.diagnostics import record_failure
+        failure = dict(failure or {})
+        return record_failure(
+            table_id,
+            failure.pop('stage', 'scrape'),
+            failure.pop('reason', 'unknown'),
+            failure.pop('detail', ''),
+            exc=failure.pop('exc', None),
+            page_html=failure.pop('page_html', None),
+            source='gui',
+            player_perspective=game.get('playerPerspective'),
+            version_id=game.get('versionId'),
+            game_mode=game.get('gameMode'),
+            map=game.get('map'),
+            colonies_on=game.get('coloniesOn'),
+            player_count=len(game.get('players') or []),
+            played_at=game.get('playedAt'),
+        )
+
     def _update_progress_tracking(self, table_id: str, success: bool):
         """Update progress tracking for a completed game"""
         if self.current_assignment_id:

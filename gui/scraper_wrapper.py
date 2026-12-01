@@ -29,7 +29,9 @@ class InMemoryScraper:
         self.progress_callback = progress_callback
         self.scraper = None
         self.parser = None
-        
+        # Why the last game returned None: {"stage", "reason", "detail", "exc", "page_html"}.
+        self.last_failure: Optional[Dict[str, Any]] = None
+
         # Convert GUI config to scraper format
         self.scraper_config = self._convert_config_to_scraper_format(config_dict)
         
@@ -341,6 +343,7 @@ class InMemoryScraper:
                 raise RuntimeError("Scraper or parser not initialized")
             
             logger.info(f"Starting replay-only scraping for game {table_id} with assignment metadata")
+            self.last_failure = None
             
             # Scrape only the replay page using the new method
             replay_result = self.scraper.scrape_replay_only_with_metadata(
@@ -360,8 +363,10 @@ class InMemoryScraper:
             
             if not replay_result:
                 logger.warning(f"Failed to scrape replay for {table_id}")
+                self.last_failure = {'stage': 'scrape', 'reason': 'no_result', 'detail': 'the scraper returned nothing'}
+                self.last_failure.update(getattr(self.scraper, 'last_failure', None) or {})
                 return None
-            
+
             # Check for daily limit reached
             if replay_result.get('limit_reached'):
                 logger.warning(f"Daily replay limit reached when processing game {table_id}")
@@ -388,36 +393,66 @@ class InMemoryScraper:
             replay_html = replay_result.get('html_content', '')
             if not replay_html:
                 logger.error(f"No replay HTML found for {table_id}")
+                self.last_failure = {'stage': 'scrape', 'reason': 'empty_page', 'detail': 'the replay page came back empty'}
                 return None
-            
+
             # Kept for the caller to store after the parsed log was uploaded (the return value is
             # the upload payload itself, so the page cannot travel inside it).
             self.last_replay_html = (str(table_id), replay_html)
 
-            # Convert assignment metadata to GameMetadata format
-            game_metadata = self.parser.convert_assignment_to_game_metadata(assignment_metadata)
-            
-            # Parse the game data using unified method
-            game_data = self.parser.parse_complete_game(
-                replay_html=replay_html,
-                game_metadata=game_metadata,
-                table_id=table_id,
-                player_perspective=player_perspective
-            )
-            
-            if game_data:
-                # Convert GameData object to dictionary format for GUI
-                result = self.parser._convert_game_data_to_api_format(game_data, table_id, player_perspective)
+            # A page without the replay's log data cannot be parsed; that is a scrape problem
+            # (page not loaded, replay not available), not a parser bug.
+            has_replay_content = ('g_gamelogs' in replay_html) or ('replaylogs_move' in replay_html)
+
+            try:
+                # Convert assignment metadata to GameMetadata format
+                game_metadata = self.parser.convert_assignment_to_game_metadata(assignment_metadata)
+
+                # Parse the game data using unified method
+                game_data = self.parser.parse_complete_game(
+                    replay_html=replay_html,
+                    game_metadata=game_metadata,
+                    table_id=table_id,
+                    player_perspective=player_perspective
+                )
+                result = None
+                if game_data:
+                    # Convert GameData object to dictionary format for GUI
+                    result = self.parser._convert_game_data_to_api_format(game_data, table_id, player_perspective)
+                    # A page that never loaded still "parses", into a game without moves, which the
+                    # registry rejects. Fail here, with the page kept, instead of uploading it.
+                    if not result.get('moves'):
+                        result = None
+            except Exception as e:
+                logger.error(f"Parsing failed for replay-only game {table_id}: {e}", exc_info=True)
+                self.last_failure = {
+                    'stage': 'parse' if has_replay_content else 'scrape',
+                    'reason': 'parse_error' if has_replay_content else 'no_replay_content',
+                    'detail': f"{type(e).__name__}: {e}",
+                    'exc': e,
+                    'page_html': replay_html,
+                }
+                return None
+
+            if result:
                 if version and result.get("metadata"):
                     result["metadata"]["scraper_version"] = version
                 logger.info(f"Successfully parsed replay-only game {table_id} with assignment metadata")
                 return result
             else:
                 logger.error(f"Failed to parse replay-only game {table_id}")
+                self.last_failure = {
+                    'stage': 'parse' if has_replay_content else 'scrape',
+                    'reason': 'parse_empty' if has_replay_content else 'no_replay_content',
+                    'detail': ('the parser found no moves in the replay page' if has_replay_content
+                               else 'the replay page holds no game log (not loaded, or the replay is unavailable)'),
+                    'page_html': replay_html,
+                }
                 return None
-                
+
         except Exception as e:
-            logger.error(f"Error in replay-only scraping with assignment metadata for {table_id}: {e}")
+            logger.error(f"Error in replay-only scraping with assignment metadata for {table_id}: {e}", exc_info=True)
+            self.last_failure = {'stage': 'scrape', 'reason': 'client_error', 'detail': f"{type(e).__name__}: {e}", 'exc': e}
             return None
     
     def close_browser(self):

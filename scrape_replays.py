@@ -28,6 +28,7 @@ from gui.api_client import APIClient
 
 from bga_tm_scraper.scraper import TMScraper
 from bga_tm_scraper.parser import Parser
+from bga_tm_scraper.diagnostics import record_failure, setup_logging
 
 # Optional version string as used by GUI; if missing, proceed without it
 try:
@@ -138,6 +139,21 @@ def scraping_loop(api, scraper, parser, games, per_game_delay, email, logger,
 
         assignment_meta = build_assignment_metadata(game)
 
+        def note_failure(stage, reason, detail="", exc=None, page_html=None):
+            """Write the failed game to debug/failures.jsonl and the reason to the run log."""
+            why = record_failure(
+                table_id, stage, reason, detail, exc=exc, page_html=page_html,
+                source="headless",
+                player_perspective=player_perspective,
+                version_id=version_id,
+                game_mode=game.get("gameMode"),
+                map=game.get("map"),
+                colonies_on=game.get("coloniesOn"),
+                player_count=len(game.get("players") or []),
+                played_at=game.get("playedAt"),
+            )
+            logger.error(f"  Game {table_id} failed ({why})")
+
         try:
             replay_result = scraper.scrape_replay_only_with_metadata(
                 table_id=table_id,
@@ -147,7 +163,7 @@ def scraping_loop(api, scraper, parser, games, per_game_delay, email, logger,
                 raw_data_dir=None,
             )
         except Exception as e:
-            logger.error(f"Scrape failed for table {table_id}: {e}")
+            note_failure("scrape", "client_error", f"{type(e).__name__}: {e}", exc=e)
             failures += 1
             processed += 1
             if persist:
@@ -180,7 +196,10 @@ def scraping_loop(api, scraper, parser, games, per_game_delay, email, logger,
             continue
 
         if not replay_result:
-            logger.warning(f"Failed to scrape replay for table {table_id}")
+            why = dict(getattr(scraper, "last_failure", None) or {})
+            note_failure("scrape", why.get("reason", "no_result"),
+                         why.get("detail", "the scraper returned nothing"),
+                         exc=why.get("exc"), page_html=why.get("page_html"))
             failures += 1
             processed += 1
             if persist:
@@ -199,8 +218,17 @@ def scraping_loop(api, scraper, parser, games, per_game_delay, email, logger,
                     player_perspective=player_perspective,
                 )
                 payload = parser._convert_game_data_to_api_format(game_obj, table_id, player_perspective)
+                # A page that never loaded still "parses", into a game without moves, which the
+                # registry rejects. Fail here, with the page kept, instead of uploading it.
+                if not payload.get("moves"):
+                    raise ValueError("no moves found in the replay page")
             except Exception as e:
-                logger.error(f"Parsing failed for table {table_id}: {e}")
+                # A page without the replay's log data is a scrape problem, not a parser bug.
+                html = replay_result["html_content"] or ""
+                has_content = ("g_gamelogs" in html) or ("replaylogs_move" in html)
+                note_failure("parse" if has_content else "scrape",
+                             "parse_error" if has_content else "no_replay_content",
+                             f"{type(e).__name__}: {e}", exc=e, page_html=html)
                 failures += 1
                 processed += 1
                 if persist:
@@ -221,9 +249,11 @@ def scraping_loop(api, scraper, parser, games, per_game_delay, email, logger,
                     api.store_replay_html(table_id, player_perspective, replay_result["html_content"], scraped_by_email=email)
             else:
                 failures += 1
-                logger.warning(f"  Failed to upload logs for game {table_id}")
+                why = getattr(api, "last_error", None) or {}
+                note_failure("upload", why.get("reason", "rejected"),
+                             why.get("detail", "StoreGameLog did not accept the game"))
         except Exception as e:
-            logger.error(f"Upload failed for table {table_id}: {e}")
+            note_failure("upload", "client_error", f"{type(e).__name__}: {e}", exc=e)
             failures += 1
 
         if persist:
@@ -245,6 +275,7 @@ def scraping_loop(api, scraper, parser, games, per_game_delay, email, logger,
 def main():
     args = parse_args()
     configure_logging()
+    setup_logging("scrape_replays")
     logger = logging.getLogger("scrape_replays")
 
     # Validate required config values
