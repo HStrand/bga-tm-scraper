@@ -85,3 +85,6 @@ data/rescraped/
 
 # Client diagnostics (client.log, failures.jsonl, pages of failed games)
 debug/
+
+# Progress files of scrape_own_games.py
+data/own_games/

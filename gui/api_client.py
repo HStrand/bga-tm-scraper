@@ -278,6 +278,17 @@ class APIClient:
         logger.warning(f"Failed to report game {table_id} as deleted (API may not support this yet)")
         return False
 
+    def get_player(self, player_id: str) -> Optional[Dict[str, Any]]:
+        """
+        The player's row in the registry's Players table: {"exists": bool, ...}.
+
+        None when the registry cannot say (the request failed, or the host has no GetPlayer).
+        """
+        response = self._make_request("GetPlayer", params={'playerId': str(player_id)})
+        if isinstance(response, dict) and 'exists' in response:
+            return response
+        return None
+
     def update_players(self, players_data: List[Dict[str, Any]]) -> bool:
         """
         POST players data to the API
