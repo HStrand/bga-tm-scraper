@@ -289,6 +289,18 @@ class APIClient:
             return response
         return None
 
+    def get_unscraped_games_by_player(self, player_id: str) -> Optional[List[Dict[str, Any]]]:
+        """
+        The games registered under the player's perspective that still need a replay scrape,
+        newest first, each in the shape of a game in a replay assignment. Nothing is assigned.
+
+        None when the registry cannot say (the request failed, or the host has no such function).
+        """
+        response = self._make_request("GetUnscrapedGamesByPlayer", params={'playerId': str(player_id)})
+        if isinstance(response, dict) and isinstance(response.get('games'), list):
+            return response['games']
+        return None
+
     def update_players(self, players_data: List[Dict[str, Any]]) -> bool:
         """
         POST players data to the API
