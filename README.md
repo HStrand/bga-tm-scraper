@@ -31,6 +31,7 @@ See [Headless Script](#headless-script-scrape_replayspy) for the details.
 - [Installation](#installation)
 - [GUI Application](#gui-application)
 - [Headless Script](#headless-script-scrape_replayspy)
+- [Scraping One Player's Games](#scraping-one-players-games-scrape_player_replayspy)
 - [Configuration](#configuration)
 - [How It Works](#how-it-works)
 - [File Organization](#file-organization)
@@ -249,6 +250,25 @@ Failed:     0
   ```
   0 6 * * * cd /path/to/bga-tm-scraper && python3 scrape_replays.py -n 150 >> scrape_replays.log 2>&1
   ```
+
+## Scraping One Player's Games (`scrape_player_replays.py`)
+
+`scrape_player_replays.py` scrapes every Terraforming Mars game of one BGA player, for example your own. It uses the same `config.py` as the headless script (see [Setup](#setup)).
+
+```bash
+# Register and scrape all of the player's games
+python scrape_player_replays.py 12345678
+
+# Scrape at most 50 replays this run
+python scrape_player_replays.py 12345678 --limit 50
+
+# Only register the games; spends no replay views
+python scrape_player_replays.py 12345678 --index-only
+```
+
+The player ID is the number in the address of the player's BGA profile page (`boardgamearena.com/player?id=12345678`).
+
+One run reads the player's game history, registers the games the registry does not know yet, and then scrapes and uploads the replays, newest game first. When BGA's daily replay limit is reached it stops; run the same command again the next day and it continues where it left off, until it reports that nothing is left. Nothing is kept on your machine: the registry is the record of what is done, and games that are already stored are not scraped again.
 
 ## Configuration
 
