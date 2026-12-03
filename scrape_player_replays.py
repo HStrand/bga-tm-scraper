@@ -10,16 +10,16 @@ One run does, in order:
 
 BGA allows about 200 replay views per account per day. When the limit is hit the script stops;
 run the same command again later and it continues where it left off. Progress is kept in
-data/own_games/<player_id>.json, and a game whose log is already in the registry is never
+data/player_replays/<player_id>.json, and a game whose log is already in the registry is never
 scraped again, so the script is safe to re-run at any time (it also picks up new games).
 
 Uses config.py for the BGA login, Chrome paths and the registry key, like scrape_replays.py.
 
 Usage:
-    python scrape_own_games.py <player_id>
-    python scrape_own_games.py <player_id> --limit 50       # at most 50 replays this run
-    python scrape_own_games.py <player_id> --index-only     # steps 1-3, no replay views spent
-    python scrape_own_games.py <player_id> --retry-failed   # include games that failed before
+    python scrape_player_replays.py <player_id>
+    python scrape_player_replays.py <player_id> --limit 50       # at most 50 replays this run
+    python scrape_player_replays.py <player_id> --index-only     # steps 1-3, no replay views spent
+    python scrape_player_replays.py <player_id> --retry-failed   # include games that failed before
 """
 
 import argparse
@@ -41,7 +41,7 @@ from gui.api_client import APIClient
 from gui.version import BUILD_VERSION
 from scrape_replays import configure_logging, scraping_loop
 
-STATE_DIR = "data/own_games"
+STATE_DIR = "data/player_replays"
 DEFAULT_API_BASE_URL = "https://bga-tm-scraper-functions.azurewebsites.net/api"
 MAX_INDEX_ATTEMPTS = 3          # table-page failures before a game is set aside
 MAX_CONSECUTIVE_FAILURES = 3    # failures in a row before the run stops
@@ -56,7 +56,7 @@ DELETED = "deleted"             # BGA no longer has the replay
 FAILED = "failed"               # replay scrape, parse or upload failed
 UNINDEXABLE = "unindexable"     # the table page could not be read or the game cannot be registered
 
-logger = logging.getLogger("scrape_own_games")
+logger = logging.getLogger("scrape_player_replays")
 
 
 class State:
@@ -431,7 +431,7 @@ def main() -> None:
         arg_parser.error("player_id must be a number")
 
     configure_logging()
-    setup_logging("scrape_own_games")
+    setup_logging("scrape_player_replays")
 
     missing = [key for key in ("API_KEY", "BGA_EMAIL", "BGA_PASSWORD") if not getattr(config, key, None)]
     if missing:
