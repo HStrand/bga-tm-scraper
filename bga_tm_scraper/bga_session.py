@@ -30,6 +30,15 @@ class BGASession:
     
     BASE_URL = 'https://en.boardgamearena.com'
     LOGIN_URL = '/account'
+
+    # The login page also holds hidden sign-up forms with their own email inputs
+    EMAIL_SELECTORS = [
+        (By.CSS_SELECTOR, "input[name='email'][placeholder*='username']"),
+        (By.CSS_SELECTOR, "input[name='email'][autocomplete='email']"),
+        (By.CSS_SELECTOR, "input[placeholder*='username']"),
+        (By.CSS_SELECTOR, "input[autocomplete='email']"),
+        (By.NAME, "email"),
+    ]
     
     def __init__(self, email: str, password: str, chromedriver_path: str, chrome_path: str=None, headless: bool = False):
         """
@@ -125,7 +134,7 @@ class BGASession:
                 # Dismiss browser warning banner if present (it blocks clicks)
                 try:
                     ignore_button = WebDriverWait(self.driver, 2).until(
-                        EC.element_to_be_clickable((By.XPATH, "//button[contains(text(), 'Ignore')]"))
+                        EC.element_to_be_clickable((By.XPATH, "//*[self::a or self::button][contains(text(), 'Ignore')]"))
                     )
                     ignore_button.click()
                     time.sleep(0.5)
@@ -138,35 +147,7 @@ class BGASession:
                 logger.info("Step 1: Entering email/username...")
                 
                 try:
-                    # Find email input field - use highly specific selectors to avoid search bar
-                    email_input = None
-                    email_selectors = [
-                        # Combine multiple attributes to uniquely identify login field
-                        (By.CSS_SELECTOR, "input[name='email'][placeholder='Email or username']"),
-                        (By.CSS_SELECTOR, "input[name='email'][autocomplete='email']"),
-                        (By.XPATH, "//input[@name='email' and @placeholder='Email or username']"),
-                        (By.XPATH, "//input[@name='email' and @autocomplete='email']"),
-                        (By.XPATH, "//input[@autocomplete='email' and contains(@placeholder, 'mail')]"),
-                        # Less specific fallbacks
-                        (By.CSS_SELECTOR, "input[placeholder='Email or username']"),
-                        (By.CSS_SELECTOR, "input[autocomplete='email']"),
-                        (By.NAME, "email")
-                    ]
-                    
-                    for by, selector in email_selectors:
-                        try:
-                            # Wait for element to be clickable (not just present)
-                            email_input = WebDriverWait(self.driver, 5).until(
-                                EC.element_to_be_clickable((by, selector))
-                            )
-                            # Double-check it's not readonly
-                            if not email_input.get_attribute('readonly'):
-                                logger.debug(f"Found editable email input with selector: {by}={selector}")
-                                break
-                            else:
-                                email_input = None
-                        except:
-                            continue
+                    email_input = self._find_editable_input(self.EMAIL_SELECTORS)
                     
                     if not email_input:
                         raise Exception("Could not find editable email input field")
@@ -247,8 +228,6 @@ class BGASession:
                 logger.info("Step 2: Entering password...")
                 
                 try:
-                    # Find password input field - excluding readonly elements
-                    password_input = None
                     password_selectors = [
                         (By.ID, "password_input"),
                         (By.NAME, "password"),
@@ -257,20 +236,7 @@ class BGASession:
                         (By.XPATH, "//input[@tabindex='0' and @type='password']")
                     ]
                     
-                    for by, selector in password_selectors:
-                        try:
-                            # Wait for element to be clickable (not just present)
-                            password_input = WebDriverWait(self.driver, 5).until(
-                                EC.element_to_be_clickable((by, selector))
-                            )
-                            # Double-check it's not readonly
-                            if not password_input.get_attribute('readonly'):
-                                logger.debug(f"Found editable password input with selector: {by}={selector}")
-                                break
-                            else:
-                                password_input = None
-                        except:
-                            continue
+                    password_input = self._find_editable_input(password_selectors)
                     
                     if not password_input:
                         raise Exception("Could not find editable password input field")
@@ -385,6 +351,30 @@ class BGASession:
         logger.error("Browser login failed after all retries")
         return False
     
+    def _find_editable_input(self, selectors, timeout: float = 5):
+        """
+        Find an input the user could type in: the first displayed, enabled,
+        non-readonly element that any of the selectors matches. A selector's
+        first match is often a hidden field of another form on the page.
+
+        Returns:
+            The element, or None if nothing turns up within the timeout
+        """
+        deadline = time.time() + timeout
+        while True:
+            for by, selector in selectors:
+                try:
+                    for element in self.driver.find_elements(by, selector):
+                        if (element.is_displayed() and element.is_enabled()
+                                and not element.get_attribute('readonly')):
+                            logger.debug(f"Found editable input with selector: {by}={selector}")
+                            return element
+                except Exception:
+                    continue
+            if time.time() >= deadline:
+                return None
+            time.sleep(0.25)
+
     def _extract_request_token_with_retry(self, max_retries: int = 3, retry_delay: int = 2) -> Optional[str]:
         """
         Extract request token from a BGA page with retry logic
