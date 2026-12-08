@@ -26,6 +26,7 @@ class MainWindow:
         
         self.setup_window()
         self.create_menu()
+        self.create_update_banner()
         self.create_tabs()
         self.create_status_bar()
         
@@ -34,6 +35,8 @@ class MainWindow:
         
         # Handle window closing
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+
+        self.start_update_check()
     
     def get_resource_path(self, relative_path):
         """Get absolute path to resource, works for dev and for PyInstaller"""
@@ -54,7 +57,7 @@ class MainWindow:
         
         # Configure the main grid
         self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(0, weight=1)
+        self.root.rowconfigure(1, weight=1)  # row 0 is the update banner
         
         # Set window and taskbar icon to our custom Mars icon
         self._set_window_icon()
@@ -151,11 +154,65 @@ class MainWindow:
         help_menu.add_command(label="Open debug folder", command=self.open_debug_folder)
         help_menu.add_command(label="About", command=self.show_about)
     
+    UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
+
+    def create_update_banner(self):
+        """Create the banner shown above the tabs while a newer release exists (hidden until then)"""
+        self.update_info = None
+        self._update_result = None
+        background = "#fff3cd"
+        self.update_banner = tk.Frame(self.root, background=background, highlightbackground="#e0c36a",
+                                      highlightthickness=1)
+        self.update_banner_label = tk.Label(self.update_banner, background=background, foreground="#5c4400",
+                                            anchor=tk.W, font=("TkDefaultFont", 9, "bold"))
+        self.update_banner_label.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 5), pady=6)
+        ttk.Button(self.update_banner, text="Download", command=self.open_update_download).pack(
+            side=tk.RIGHT, padx=(5, 10), pady=4)
+
+    def start_update_check(self):
+        """Ask GitHub for a newer release in the background, now and every few hours"""
+        import threading
+        try:
+            from gui.version import BUILD_VERSION
+        except ImportError:
+            return  # a source checkout without a version stamp has nothing to compare
+
+        def worker():
+            from gui.update_check import check_for_update
+            self._update_result = check_for_update(BUILD_VERSION)
+
+        def collect(thread):
+            # Tk is only touched from the main thread: poll for the worker's result.
+            if thread.is_alive():
+                self.root.after(500, collect, thread)
+                return
+            if self._update_result:
+                self.show_update_banner(self._update_result, BUILD_VERSION)
+            self.root.after(self.UPDATE_CHECK_INTERVAL_MS, self.start_update_check)
+
+        thread = threading.Thread(target=worker, name="update-check", daemon=True)
+        thread.start()
+        self.root.after(500, collect, thread)
+
+    def show_update_banner(self, update_info, current_version):
+        """Show the banner for a newer release; it stays until the client is replaced"""
+        self.update_info = update_info
+        self.update_banner_label.config(
+            text=f"A new version of the scraper is available: {update_info['version']} "
+                 f"(you are running {current_version}).")
+        self.update_banner.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 0))
+
+    def open_update_download(self):
+        """Open the release page of the newer version in the browser"""
+        import webbrowser
+        if self.update_info:
+            webbrowser.open(self.update_info["url"])
+
     def create_tabs(self):
         """Create the main tabbed interface"""
         # Create notebook widget for tabs
         self.notebook = ttk.Notebook(self.root)
-        self.notebook.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
+        self.notebook.grid(row=1, column=0, sticky="nsew", padx=10, pady=10)
         
         # Create tab instances
         self.settings_tab = SettingsTab(self.notebook, self.config_manager)
@@ -179,7 +236,7 @@ class MainWindow:
     def create_status_bar(self):
         """Create the status bar at the bottom"""
         self.status_frame = ttk.Frame(self.root)
-        self.status_frame.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 10))
+        self.status_frame.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 10))
         
         # Status label
         self.status_label = ttk.Label(
