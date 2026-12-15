@@ -495,6 +495,14 @@ class TMScraper:
         logger.info(f"Scraping table only for game {table_id}")
         
         try:
+            # The version comes from plain HTTP requests that do not involve the browser, so
+            # they run while the browser loads the table page.
+            version_box: Dict[str, Optional[str]] = {}
+            version_thread = threading.Thread(
+                target=lambda: version_box.update(version=self.fetch_version_over_http(table_id)),
+                daemon=True)
+            version_thread.start()
+
             # Step 1: Scrape table page for ELO data
             logger.info("Scraping table page...")
             table_data = self.scrape_table_page(table_id, player_perspective, save_raw, raw_data_dir)
@@ -595,9 +603,12 @@ class TMScraper:
             parser = Parser()
             game_date_info = parser._extract_game_date_from_table(table_data['html_content'])
             
-            # Step 12: Extract version number from gamereview page
+            # Step 12: Version number: the HTTP result if it came, else the gamereview page
             logger.info("Extracting version number...")
-            version = self.extract_version_from_gamereview(table_id)
+            version_thread.join(timeout=45)
+            version = version_box.get('version')
+            if not version:
+                version = self.extract_version_from_gamereview(table_id, try_http=False)
             if version:
                 logger.info(f"Successfully extracted version: {version}")
                 print(f"✅ Version extracted: {version}")
@@ -888,19 +899,80 @@ class TMScraper:
             logger.error(f"Error extracting player IDs: {e}")
             return []
     
-    def extract_version_from_gamereview(self, table_id: str) -> Optional[str]:
+    def _http_request_token(self, http: requests.Session, origin: str, refresh: bool = False) -> Optional[str]:
+        """The session's request token, read once per login from a BGA page and then reused."""
+        cached = getattr(self, '_http_token', None)
+        if cached and cached[0] is self.session and not refresh:
+            return cached[1]
+        resp = http.get(f"{origin}/", timeout=15)
+        token = self.session._extract_request_token(resp.content)
+        self._http_token = (self.session, token) if token else None
+        return token
+
+    def fetch_version_over_http(self, table_id: str) -> Optional[str]:
+        """
+        Get a game's replay version without the browser: the two requests the gamereview page
+        makes in the background. The first asks BGA to bring the game back from its archive (it
+        needs the session's request token); the second returns the small page fragment that
+        holds the replay links. Touches no browser state, so it can run in a thread while the
+        browser loads another page.
+
+        Returns:
+            str: Version number (e.g., "250505-1448"), or None if this route gave nothing
+        """
+        try:
+            http = getattr(self.session, 'session', None) if self.session else None
+            if http is None:
+                return None
+            origin = self._normalize_url_to_effective_origin("https://boardgamearena.com").rstrip('/')
+            pattern = r'/archive/replay/(\d{6}-\d{4})/'
+            for attempt in range(2):
+                token = self._http_request_token(http, origin, refresh=attempt > 0)
+                if not token:
+                    return None
+                headers = {'X-Requested-With': 'XMLHttpRequest', 'X-Request-Token': token}
+                archive = http.get(f"{origin}/gamereview/gamereview/requestTableArchive.html",
+                                   params={'table': table_id}, headers=headers, timeout=20)
+                try:
+                    accepted = str(archive.json().get('status')) == '1'
+                except ValueError:
+                    accepted = False
+                if not accepted:
+                    # A stale token is answered with an error document; read a new one once.
+                    logger.info(f"Archive request for table {table_id} was not accepted (attempt {attempt + 1})")
+                    continue
+                fragment = http.get(f"{origin}/gamereview", params={'table': table_id, 'refreshtemplate': 1},
+                                    headers=headers, timeout=20)
+                match = re.search(pattern, fragment.text)
+                if match:
+                    logger.info(f"Version for table {table_id} fetched over HTTP: {match.group(1)}")
+                    return match.group(1)
+                logger.info(f"No replay link in the gamereview fragment for table {table_id}")
+                return None
+        except Exception as e:
+            logger.info(f"HTTP version fetch failed for table {table_id}: {e}")
+        return None
+
+    def extract_version_from_gamereview(self, table_id: str, try_http: bool = True) -> Optional[str]:
         """
         Extract the version number from the gamereview page using multiple robust patterns
-        
+
         Args:
             table_id: BGA table ID
-            
+            try_http: Try the plain HTTP route first; the browser page load is the fallback
+
         Returns:
             str: Version number (e.g., "250505-1448") or None if not found
         """
         if not self.driver:
             raise RuntimeError("Browser not started. Call start_browser() first.")
-        
+
+        if try_http:
+            version = self.fetch_version_over_http(table_id)
+            if version:
+                print(f"✅ Found version number: {version}")
+                return version
+
         gamereview_url = f"https://boardgamearena.com/gamereview?table={table_id}"
         logger.info(f"Extracting version from gamereview page: {gamereview_url}")
         
