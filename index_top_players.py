@@ -442,6 +442,9 @@ def main():
     arg_parser.add_argument("--skip-leaderboard", action="store_true",
                             help=f"Take the players from the leaderboard saved by the last full run "
                                  f"({LEADERBOARD_CACHE}) and do not refresh the Players table.")
+    arg_parser.add_argument("--leaderboard-top", type=int, default=None,
+                            help="Fetch only the first N players of the leaderboard (it is in rank order) "
+                                 "instead of all of it. Must cover --end-rank.")
     arg_parser.add_argument("--min-seconds-per-game", type=float, default=1.0,
                             help="Pace: start at most one game per this many seconds (default: 1.0).")
     args = arg_parser.parse_args()
@@ -514,7 +517,9 @@ def main():
                 raise RuntimeError(f"The saved leaderboard holds {len(top_100)} of the "
                                    f"{slice_end - slice_start} players for {range_label}.")
         else:
-            players = fetch_players(num_players=None)
+            if args.leaderboard_top is not None and args.leaderboard_top < slice_end:
+                raise RuntimeError(f"--leaderboard-top {args.leaderboard_top} does not cover {range_label}")
+            players = fetch_players(num_players=args.leaderboard_top)
 
             # Step 2: Update players via API
             update_players_via_api(api_client, players)
