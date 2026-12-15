@@ -5,6 +5,7 @@ Fetches updated player list from BGA, updates via API, and indexes games for top
 
 import argparse
 import json
+import os
 import time
 import requests
 import logging
@@ -32,6 +33,30 @@ RANKING_URL = '/gamepanel/gamepanel/getRanking.html'
 # Recycle the browser every N successfully-attempted games to dodge Chrome
 # memory leaks / session decay during long indexing runs.
 BROWSER_RECYCLE_EVERY = 200
+
+# The last fetched leaderboard, sorted by Elo with ranks, for --skip-leaderboard.
+LEADERBOARD_CACHE = os.path.join('data', 'registry', 'leaderboard.json')
+
+
+def stamp() -> str:
+    """Time prefix for progress lines, so a log shows how fast the job runs."""
+    return datetime.now().strftime('%m-%d %H:%M:%S')
+
+
+def save_leaderboard_cache(players_by_elo: List[Dict]) -> None:
+    os.makedirs(os.path.dirname(LEADERBOARD_CACHE), exist_ok=True)
+    ranked = [dict(player, rank=rank) for rank, player in enumerate(players_by_elo, 1)]
+    with open(LEADERBOARD_CACHE, 'w', encoding='utf-8') as f:
+        json.dump({'fetched_at': datetime.now().isoformat(timespec='seconds'), 'players': ranked},
+                  f, ensure_ascii=False)
+
+
+def load_leaderboard_cache() -> Dict:
+    if not os.path.exists(LEADERBOARD_CACHE):
+        raise RuntimeError(f"--skip-leaderboard needs {LEADERBOARD_CACHE}, written by a run that fetched "
+                           f"the leaderboard. Run once without the option.")
+    with open(LEADERBOARD_CACHE, encoding='utf-8') as f:
+        return json.load(f)
 
 
 def fetch_players(num_players: Optional[int] = None) -> List[Dict]:
@@ -217,7 +242,8 @@ def index_games_for_player(
     api_client: APIClient,
     player_id: str,
     player_name: str,
-    early_stop: bool = False
+    early_stop: bool = False,
+    min_seconds_per_game: float = 0.0
 ) -> Tuple[int, int]:
     """
     Index games for a single player
@@ -256,10 +282,12 @@ def index_games_for_player(
         
         successful = 0
         failed = 0
+        player_started = time.monotonic()
         
         # Process each new game
         for i, game_info in enumerate(new_games, 1):
             table_id = game_info['table_id']
+            game_started = time.monotonic()
 
             # Proactive recycle to dodge Chrome memory leaks during long runs.
             games_since_recycle = getattr(scraper, '_games_since_recycle', 0)
@@ -274,7 +302,15 @@ def index_games_for_player(
             result = None
             try:
                 # Scrape table only (in memory)
-                result = scraper.scrape_table_only(table_id, player_id, save_raw=False, raw_data_dir=None)
+                result = scraper.scrape_table_only(table_id, player_id, save_raw=False, raw_data_dir=None,
+                                                   use_http=True)
+
+                # The history page gave no usable date and the JSON route carries none in the
+                # table page's form: take this game through the browser for its date.
+                if (result and result.get('success') and result.get('source') == 'http'
+                        and not game_info.get('parsed_datetime')):
+                    result = scraper.scrape_table_only(table_id, player_id, save_raw=False,
+                                                       raw_data_dir=None, use_http=False)
                 
                 if result and result.get('success'):
                     game_mode = result.get('game_mode', 'Normal mode')
@@ -326,20 +362,22 @@ def index_games_for_player(
                     # Upload to API
                     if api_client.update_single_game(game_api_data, indexed_by_email=config.BGA_EMAIL):
                         successful += 1
-                        print(f"    [{i}/{len(new_games)}] ✅ Game {table_id} ({game_mode}) indexed")
+                        print(f"    {stamp()} [{i}/{len(new_games)}] ✅ Game {table_id} ({game_mode}) indexed")
                     else:
                         failed += 1
-                        print(f"    [{i}/{len(new_games)}] ❌ Failed to upload game {table_id}")
+                        print(f"    {stamp()} [{i}/{len(new_games)}] ❌ Failed to upload game {table_id}")
                 else:
                     failed += 1
-                    print(f"    [{i}/{len(new_games)}] ❌ Failed to scrape game {table_id}")
+                    print(f"    {stamp()} [{i}/{len(new_games)}] ❌ Failed to scrape game {table_id}")
                 
             except Exception as e:
                 failed += 1
                 logger.error(f"Error processing game {table_id}: {e}")
-                print(f"    [{i}/{len(new_games)}] ❌ Error processing game {table_id}: {e}")
+                print(f"    {stamp()} [{i}/{len(new_games)}] ❌ Error processing game {table_id}: {e}")
 
-            scraper._games_since_recycle = getattr(scraper, '_games_since_recycle', 0) + 1
+            # Only games that went through the browser wear it out.
+            if not (result and result.get('source') == 'http'):
+                scraper._games_since_recycle = getattr(scraper, '_games_since_recycle', 0) + 1
 
             # If the game failed because Chrome died, restart the browser before
             # the next iteration so we don't churn through the rest of the queue
@@ -352,11 +390,15 @@ def index_games_for_player(
                     print(f"  ❌ Browser restart failed — aborting player {player_name}")
                     return successful, failed
 
-            # Add delay between games
-            if config.REQUEST_DELAY > 0:
-                time.sleep(config.REQUEST_DELAY)
+            # Delay between games: the configured delay, and no faster than the set pace
+            pause = max(config.REQUEST_DELAY, min_seconds_per_game - (time.monotonic() - game_started))
+            if pause > 0:
+                time.sleep(pause)
         
-        print(f"  📊 Player {player_name}: {successful}/{len(new_games)} games indexed successfully")
+        elapsed = time.monotonic() - player_started
+        rate = f", {(successful + failed) * 3600 / elapsed:.0f} games/hour" if elapsed > 0 and new_games else ""
+        print(f"  📊 {stamp()} Player {player_name}: {successful}/{len(new_games)} games indexed successfully "
+              f"in {elapsed / 60:.1f} min{rate}")
         return successful, failed
         
     except Exception as e:
@@ -376,6 +418,11 @@ def main():
                             help="Start rank (1-indexed, inclusive). Use with --end-rank to index a rank range.")
     arg_parser.add_argument("--end-rank", type=int, default=None,
                             help="End rank (1-indexed, inclusive). Use with --start-rank to index a rank range.")
+    arg_parser.add_argument("--skip-leaderboard", action="store_true",
+                            help=f"Take the players from the leaderboard saved by the last full run "
+                                 f"({LEADERBOARD_CACHE}) and do not refresh the Players table.")
+    arg_parser.add_argument("--min-seconds-per-game", type=float, default=1.0,
+                            help="Pace: start at most one game per this many seconds (default: 1.0).")
     args = arg_parser.parse_args()
 
     if (args.start_rank is None) != (args.end_rank is None):
@@ -406,7 +453,7 @@ def main():
             try:
                 successful, failed = index_games_for_player(
                     scraper, parser, api_client, args.player_id, "Unknown",
-                    early_stop=False
+                    early_stop=False, min_seconds_per_game=args.min_seconds_per_game
                 )
             finally:
                 scraper.close_browser()
@@ -437,18 +484,28 @@ def main():
             slice_end = args.n
             range_label = f"top {args.n}"
 
-        players = fetch_players(num_players=None)
+        if args.skip_leaderboard:
+            cache = load_leaderboard_cache()
+            print(f"\nSkipping the leaderboard refresh: using the one fetched at {cache.get('fetched_at')}")
+            top_100 = [p for p in cache['players'] if slice_start < p['rank'] <= slice_end]
+            top_100.sort(key=lambda p: p['rank'])
+            if len(top_100) != slice_end - slice_start:
+                raise RuntimeError(f"The saved leaderboard holds {len(top_100)} of the "
+                                   f"{slice_end - slice_start} players for {range_label}.")
+        else:
+            players = fetch_players(num_players=None)
 
-        # Step 2: Update players via API
-        update_players_via_api(api_client, players)
+            # Step 2: Update players via API
+            update_players_via_api(api_client, players)
 
-        # Step 3: Sort by Elo and select rank range
+            players_by_elo = sorted(players, key=lambda x: x['elo'], reverse=True)
+            save_leaderboard_cache(players_by_elo)
+            top_100 = players_by_elo[slice_start:slice_end]
+
+        # Step 3: Index the selected rank range
         print("\n" + "="*80)
         print(f"STEP 3: Indexing games for {range_label} players by Elo")
         print("="*80)
-
-        players_by_elo = sorted(players, key=lambda x: x['elo'], reverse=True)
-        top_100 = players_by_elo[slice_start:slice_end]
 
         print(f"\n{range_label.capitalize()} players by Elo:")
         for i, player in enumerate(top_100, slice_start + 1):
@@ -472,11 +529,12 @@ def main():
             player_id = str(player['playerId'])
             player_name = player['name']
 
-            print(f"\n[{i}/{slice_end}] Processing {player_name} (Elo: {player['elo']})")
+            print(f"\n{stamp()} [{i}/{slice_end}] Processing {player_name} (Elo: {player['elo']})")
 
             try:
                 successful, failed = index_games_for_player(
-                    scraper, parser, api_client, player_id, player_name
+                    scraper, parser, api_client, player_id, player_name,
+                    min_seconds_per_game=args.min_seconds_per_game
                 )
                 total_successful += successful
                 total_failed += failed

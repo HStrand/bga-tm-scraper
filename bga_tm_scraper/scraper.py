@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 from datetime import datetime, timedelta
 from .bga_session import BGASession
 from .dates import parse_slash_date
+from .table_json import table_result_from_json
 
 logger = logging.getLogger(__name__)
 
@@ -474,7 +475,57 @@ class TMScraper:
             # Swallow debug write errors
             pass
 
-    def scrape_table_only(self, table_id: str, player_perspective: str, save_raw: bool = True, raw_data_dir: str = None) -> Optional[Dict]:
+    def index_table_over_http(self, table_id: str) -> Optional[Dict]:
+        """
+        A game's index data without the browser: the tableinfos document the table page loads
+        in the background, which also carries the replay version. One small request.
+
+        Returns:
+            dict: the same result scrape_table_only builds from the table page, with
+            'source': 'http', no table HTML and no game date; None if the document could not
+            be fetched or does not hold everything (take the game through the browser then)
+        """
+        try:
+            http = getattr(self.session, 'session', None) if self.session else None
+            if http is None:
+                return None
+            origin = self._normalize_url_to_effective_origin("https://boardgamearena.com").rstrip('/')
+            for attempt in range(2):
+                token = self._http_request_token(http, origin, refresh=attempt > 0)
+                if not token:
+                    return None
+                headers = {'X-Requested-With': 'XMLHttpRequest', 'X-Request-Token': token}
+                response = http.get(f"{origin}/table/table/tableinfos.html", params={'id': table_id},
+                                    headers=headers, timeout=20)
+                try:
+                    document = response.json()
+                except ValueError:
+                    return None
+                if str(document.get('status')) != '1':
+                    # A stale token is answered with an error document; read a new one once.
+                    logger.info(f"tableinfos for table {table_id} was not accepted (attempt {attempt + 1})")
+                    continue
+                fields = table_result_from_json(document.get('data'))
+                if not fields:
+                    logger.info(f"tableinfos for table {table_id} does not hold everything")
+                    return None
+                logger.info(f"Indexed table {table_id} over HTTP: version {fields['version']}")
+                return {
+                    'table_id': table_id,
+                    'table_data': {},
+                    'scraped_at': datetime.now().isoformat(),
+                    'success': True,
+                    **fields,
+                    'game_date_info': None,
+                    'table_only': True,
+                    'source': 'http',
+                }
+        except Exception as e:
+            logger.info(f"HTTP index failed for table {table_id}: {e}")
+        return None
+
+    def scrape_table_only(self, table_id: str, player_perspective: str, save_raw: bool = True, raw_data_dir: str = None,
+                          use_http: bool = False) -> Optional[Dict]:
         """
         Scrape only the table page for a game, extract player info and check Arena mode
         
@@ -483,6 +534,8 @@ class TMScraper:
             player_perspective: Player ID whose perspective this table is being scraped from
             save_raw: Whether to save raw HTML
             raw_data_dir: Directory to save raw HTML files
+            use_http: Try index_table_over_http first and use the browser only if it gives
+                nothing. That result has no table HTML and no game date.
             
         Returns:
             dict: Table data with player info and Arena mode status, or None if failed
@@ -491,6 +544,11 @@ class TMScraper:
             raw_data_dir = config.RAW_DATA_DIR
         if not self.driver:
             raise RuntimeError("Browser not started. Call start_browser() first.")
+
+        if use_http:
+            result = self.index_table_over_http(table_id)
+            if result:
+                return result
         
         logger.info(f"Scraping table only for game {table_id}")
         
