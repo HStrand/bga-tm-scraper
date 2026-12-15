@@ -43,6 +43,26 @@ def stamp() -> str:
     return datetime.now().strftime('%m-%d %H:%M:%S')
 
 
+class BrowserUnavailable(RuntimeError):
+    """The browser could not be brought back; the job stops instead of failing every player."""
+
+
+def restart_browser_patiently(scraper: TMScraper, waits=(15, 60, 120, 300, 600)) -> bool:
+    """
+    Restart the browser and log in again, trying for a while before giving up. After the
+    machine wakes from sleep the network can take a moment, and a login that fails then is
+    no reason to end the job.
+    """
+    if scraper.restart_browser():
+        return True
+    for wait in waits:
+        print(f"  ⏳ {stamp()} Browser restart failed - trying again in {wait}s")
+        time.sleep(wait)
+        if scraper.restart_browser():
+            return True
+    return False
+
+
 def save_leaderboard_cache(players_by_elo: List[Dict]) -> None:
     os.makedirs(os.path.dirname(LEADERBOARD_CACHE), exist_ok=True)
     ranked = [dict(player, rank=rank) for rank, player in enumerate(players_by_elo, 1)]
@@ -294,11 +314,10 @@ def index_games_for_player(
             games_since_recycle = getattr(scraper, '_games_since_recycle', 0)
             if games_since_recycle >= BROWSER_RECYCLE_EVERY:
                 print(f"  ♻️  Recycling browser after {games_since_recycle} games...")
-                if scraper.restart_browser():
+                if restart_browser_patiently(scraper):
                     scraper._games_since_recycle = 0
                 else:
-                    print(f"  ❌ Browser restart failed — aborting player {player_name}")
-                    return successful, failed
+                    raise BrowserUnavailable(f"browser restart failed while indexing {player_name}")
 
             result = None
             try:
@@ -385,11 +404,10 @@ def index_games_for_player(
             # against a dead session.
             if (not result or not result.get('success')) and not scraper.is_driver_alive():
                 print(f"  ⚠️  WebDriver session is dead — restarting browser...")
-                if scraper.restart_browser():
+                if restart_browser_patiently(scraper):
                     scraper._games_since_recycle = 0
                 else:
-                    print(f"  ❌ Browser restart failed — aborting player {player_name}")
-                    return successful, failed
+                    raise BrowserUnavailable(f"browser restart failed while indexing {player_name}")
 
             # Delay between games: the configured delay, and no faster than the set pace
             pause = max(config.REQUEST_DELAY, min_seconds_per_game - (time.monotonic() - game_started))
@@ -401,7 +419,9 @@ def index_games_for_player(
         print(f"  📊 {stamp()} Player {player_name}: {successful}/{len(new_games)} games indexed successfully "
               f"in {elapsed / 60:.1f} min{rate}")
         return successful, failed
-        
+
+    except BrowserUnavailable:
+        raise
     except Exception as e:
         logger.error(f"Error indexing games for player {player_id}: {e}")
         print(f"  ❌ Error indexing player {player_id}: {e}")
@@ -532,6 +552,10 @@ def main():
 
             print(f"\n{stamp()} [{i}/{slice_end}] Processing {player_name} (Elo: {player['elo']})")
 
+            # A player is never started on a dead browser: every one after it would fail too.
+            if not scraper.is_driver_alive() and not restart_browser_patiently(scraper):
+                raise BrowserUnavailable(f"no browser before player {player_name} (rank {i})")
+
             try:
                 successful, failed = index_games_for_player(
                     scraper, parser, api_client, player_id, player_name,
@@ -540,6 +564,8 @@ def main():
                 total_successful += successful
                 total_failed += failed
                 players_processed += 1
+            except BrowserUnavailable:
+                raise
             except Exception as e:
                 logger.error(f"Failed to process player {player_name}: {e}")
                 print(f"  ❌ Failed to process player: {e}")
