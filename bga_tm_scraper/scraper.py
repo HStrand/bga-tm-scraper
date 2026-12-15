@@ -2282,11 +2282,85 @@ class TMScraper:
             print(f"❌ Error scraping replay: {e}")
             return self._note_failure("browser_error", f"{type(e).__name__}: {e}", exc=e)
     
+    def fetch_player_game_history_over_http(self, player_id: str, max_pages: int = 1000,
+                                            known_game_ids: Optional[set] = None,
+                                            stop_event: Optional[threading.Event] = None) -> Optional[List[Dict]]:
+        """
+        A player's finished games without the browser: the request behind the history page's
+        "See more" button, ten games a page, newest first.
+
+        Each game carries its end time as a timestamp, so the date does not depend on how the
+        page words it ("yesterday at 09:47", "32 minutes ago", 03/04/2026). It is written in
+        the page's absolute form, in this machine's local time, to the minute.
+
+        Returns:
+            list: the same dictionaries scrape_player_game_history returns (table_id,
+            raw_datetime, parsed_datetime, date_type), solo games left out; None if any page
+            could not be read (use the browser then; a partial list is never returned)
+        """
+        try:
+            http = getattr(self.session, 'session', None) if self.session else None
+            if http is None:
+                return None
+            origin = self._normalize_url_to_effective_origin("https://boardgamearena.com").rstrip('/')
+            games: List[Dict] = []
+            seen = set()
+            for page in range(1, max_pages + 1):
+                if stop_event and stop_event.is_set():
+                    return None
+                tables = None
+                for attempt in range(2):
+                    token = self._http_request_token(http, origin, refresh=attempt > 0)
+                    if not token:
+                        return None
+                    response = http.get(
+                        f"{origin}/gamestats/gamestats/getGames.html",
+                        params={'player': player_id, 'opponent_id': 0, 'game_id': TERRAFORMING_MARS_GAME_ID,
+                                'finished': 1, 'page': page, 'updateStats': 0},
+                        headers={'X-Requested-With': 'XMLHttpRequest', 'X-Request-Token': token}, timeout=20)
+                    document = response.json()
+                    if str(document.get('status')) == '1':
+                        tables = (document.get('data') or {}).get('tables')
+                        break
+                    logger.info(f"History page {page} of player {player_id} was not accepted (attempt {attempt + 1})")
+                if not isinstance(tables, list):
+                    return None
+                if not tables:
+                    break
+
+                page_ids = []
+                for table in tables:
+                    table_id = str(table.get('table_id') or '')
+                    if not table_id or table_id in seen:
+                        continue
+                    seen.add(table_id)
+                    page_ids.append(table_id)
+                    # Solo runs are listed with the multiplayer games; they are not indexed.
+                    if len([p for p in str(table.get('players') or '').split(',') if p]) < 2:
+                        continue
+                    try:
+                        ended = datetime.fromtimestamp(int(table['end'])).replace(second=0, microsecond=0)
+                        date = {'raw_datetime': f"{ended:%Y-%m-%d} at {ended:%H:%M}",
+                                'parsed_datetime': ended.isoformat(), 'date_type': 'absolute'}
+                    except (KeyError, TypeError, ValueError, OSError):
+                        date = {'raw_datetime': 'unknown', 'parsed_datetime': None, 'date_type': 'unknown'}
+                    games.append({'table_id': table_id, **date})
+
+                if known_game_ids and any(table_id in known_game_ids for table_id in page_ids):
+                    break
+                time.sleep(0.1)
+            logger.info(f"Fetched {len(games)} games over HTTP for player {player_id}")
+            return games
+        except Exception as e:
+            logger.info(f"HTTP game history failed for player {player_id}: {e}")
+            return None
+
     def scrape_player_game_history(self, player_id: str, max_clicks: int = 1000,
                                  click_delay: Optional[float] = None,
                                  progress_callback: Optional[callable] = None,
                                  stop_event: Optional[threading.Event] = None,
-                                 known_game_ids: Optional[set] = None) -> List[Dict]:
+                                 known_game_ids: Optional[set] = None,
+                                 use_http: bool = False) -> List[Dict]:
         """
         Scrape all table IDs and datetimes from a player's game history by auto-clicking "See more"
 
@@ -2297,12 +2371,22 @@ class TMScraper:
             progress_callback: Optional callback for progress updates
             stop_event: Optional threading event to signal stopping
             known_game_ids: Optional set of already-indexed table IDs for early stopping
+            use_http: Try fetch_player_game_history_over_http first and click through the page
+                only if it gives nothing. Dates then come from timestamps, not the page text.
 
         Returns:
             list: List of dictionaries containing table_id, raw_datetime, parsed_datetime, and date_type
         """
         if not self.driver:
             raise RuntimeError("Browser not started. Call start_browser() first.")
+
+        if use_http:
+            games = self.fetch_player_game_history_over_http(
+                player_id, max_pages=max_clicks, known_game_ids=known_game_ids, stop_event=stop_event)
+            if games is not None:
+                print(f"✅ Found {len(games)} games with datetimes for player {player_id} (over HTTP)")
+                return games
+            print("⚠️  Game history over HTTP gave nothing - clicking through the page instead")
         
         # Use speed profile click delay if not specified
         if click_delay is None:

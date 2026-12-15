@@ -268,7 +268,8 @@ def index_games_for_player(
         # Scrape player's game history (with early stop if we hit already-indexed games)
         print(f"  Scraping game history...")
         known_game_ids = set(indexed_games) if indexed_games and early_stop else None
-        games_data = scraper.scrape_player_game_history(player_id, max_clicks=1000, known_game_ids=known_game_ids)
+        games_data = scraper.scrape_player_game_history(player_id, max_clicks=1000, known_game_ids=known_game_ids,
+                                                        use_http=True)
         
         if not games_data:
             print(f"  ⚠️ No games found for player {player_id}")
